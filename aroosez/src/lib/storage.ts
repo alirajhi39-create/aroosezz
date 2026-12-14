@@ -140,7 +140,7 @@ function r2(): Storage | null {
   };
 }
 
-/* ---------- Google Drive (service account, shared folder) ---------- */
+/* ---------- Google Drive (OAuth refresh token, personal account) ---------- */
 
 const DRIVE_URL = /^\/api\/drive\/([A-Za-z0-9_-]{6,180})$/;
 
@@ -207,7 +207,7 @@ export type StorageStatus = {
   provider: StorageProvider | null;
   ok: boolean;
   error?: string;
-  /** Google service account email when Drive is the provider; Google account state otherwise */
+  /** The Google account that owns the storage folder, when Drive is the provider */
   google: GoogleState;
   account?: string;
   /** truthful Arabic explanation of what is missing or broken */
@@ -244,7 +244,7 @@ export async function storageStatus(): Promise<StorageStatus> {
     }
   }
 
-  const hasKey = Boolean(process.env.GOOGLE_SERVICE_ACCOUNT?.trim());
+  const hasKey = Boolean(process.env.GOOGLE_CLIENT_ID?.trim() || process.env.GOOGLE_REFRESH_TOKEN?.trim());
   const parsed = parseDriveEnv(process.env);
   if (!parsed.connection) {
     const kind = parsed.problem?.kind ?? "missing";

@@ -1,40 +1,37 @@
-import crypto from "node:crypto";
 import {
   ACCESS_TOKEN_URL,
   DRIVE_API,
   DRIVE_FOLDER_NAME,
+  DRIVE_ID,
   DRIVE_SCOPE,
   type DriveEnv,
 } from "@/lib/google-config";
 
 /*
- * Google Drive as file storage, connected with a service account — two variables, like any key.
+ * Google Drive storage via an OAuth 2.0 refresh token of a personal Google account — a one-time
+ * consent, then the site keeps working silently. The three variables:
  *
- *   GOOGLE_SERVICE_ACCOUNT     the service-account key JSON (from Google Cloud → Credentials),
- *                              copied as a single variable (real or \n-escaped line breaks)
- *   GOOGLE_DRIVE_FOLDER_ID     a folder in YOUR Drive, shared with the service account's email
+ *   GOOGLE_CLIENT_ID      OAuth client (Google Cloud → Credentials → OAuth client ID, Web application)
+ *   GOOGLE_CLIENT_SECRET  its secret
+ *   GOOGLE_REFRESH_TOKEN  obtained once via scripts/google-refresh-token.mjs
  *
- * A service account has no storage of its own on a personal account, so the school shares one
- * folder with it (about a minute, once). On a Google Workspace shared drive you may give the
- * shared drive's id as GOOGLE_DRIVE_ID instead — the app then creates its own folder there.
- *
- * The app asks only for `drive.file`: it can list and open nothing except files and folders it
- * created itself, plus the shared folder.
+ * The app uses the narrow `drive.file` scope: it can only see files and folders it created itself.
+ * It creates (or re-finds) one folder — "يا مال العز - ملفات الموقع" — and stores everything inside.
+ * Files stay private to the account; the site serves them to visitors through /api/drive/<id>.
  */
 
 const FORM = { "Content-Type": "application/x-www-form-urlencoded" };
 const JSON_TYPE = { "Content-Type": "application/json; charset=UTF-8" };
 
 export type DriveConnection = {
-  email: string;
-  privateKey: string;
-  /** folder in the school's Drive shared with the service account */
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+  /** optional pre-created folder (must have been created by the app, otherwise ignored) */
   folderId: string;
-  /** Workspace shared drive id; the app keeps its own folder inside it */
-  driveId: string;
 };
 
-export type DriveKind = "missing" | "unreadable" | "auth" | "folder" | "drive" | "network";
+export type DriveKind = "missing" | "unreadable" | "auth" | "folder" | "network";
 export type DriveProblem = { kind: DriveKind; detail: string };
 export type DriveState = { connection: DriveConnection | null; problem: DriveProblem | null };
 export type DriveStatus =
@@ -59,104 +56,57 @@ const unquote = (value: string) => {
     : v;
 };
 
-/** Whatever newlines/escapes the hosting panel stored, turn it back into real JSON. */
-function decodeJson(raw: string): { text?: string; error?: string } {
-  const starters = [raw, unquote(raw)];
-  const trimmed = raw.trim();
-  if (/^[A-Za-z0-9+/=+\s]+$/.test(trimmed) && trimmed.length > 100) {
-    try {
-      starters.push(Buffer.from(trimmed, "base64").toString("utf8"));
-    } catch {
-      /* not base64 */
-    }
-  }
-  for (const candidate of starters) {
-    for (const attempt of [candidate, candidate.replace(/\\n/g, "\n"), candidate.replace(/\\r\\n/g, "\n")]) {
-      const text = attempt.trim();
-      if (!text) continue;
-      try {
-        JSON.parse(text);
-        return { text };
-      } catch {
-        /* try the next variant */
-      }
-    }
-  }
-  return { error: "تعذّر قراءة المفتاح: ليست صيغة JSON صالحة. انسخه كما هو من Google Cloud (يبدأ بـ { وينتهي بـ })." };
-}
+const mask = (value: string) => (value.length <= 8 ? "***" : `${value.slice(0, 6)}…${value.slice(-4)}`);
 
 /** Parses env into a connection or a precise problem. Pure, safe anywhere. */
 export function parseDriveEnv(env: DriveEnv): DriveState {
-  const inline = env.GOOGLE_SERVICE_ACCOUNT?.trim();
+  const clientId = unquote(env.GOOGLE_CLIENT_ID ?? "");
+  const clientSecret = unquote(env.GOOGLE_CLIENT_SECRET ?? "");
+  const refreshToken = unquote(env.GOOGLE_REFRESH_TOKEN ?? "");
   const folderId = unquote(env.GOOGLE_DRIVE_FOLDER_ID ?? "");
-  const driveId = unquote(env.GOOGLE_DRIVE_ID ?? "");
 
-  if (!inline) {
-    return { connection: null, problem: { kind: "missing", detail: "GOOGLE_SERVICE_ACCOUNT is not set" } };
+  if (!clientId && !clientSecret && !refreshToken) {
+    return { connection: null, problem: { kind: "missing", detail: "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN are not set" } };
   }
-  // a shared drive can host the folder; nothing else is required
-  if (!folderId && !driveId) {
+  const missing: string[] = [];
+  if (!clientId) missing.push("GOOGLE_CLIENT_ID");
+  if (!clientSecret) missing.push("GOOGLE_CLIENT_SECRET");
+  if (!refreshToken) missing.push("GOOGLE_REFRESH_TOKEN");
+  if (missing.length) {
+    return { connection: null, problem: { kind: "missing", detail: `${missing.join(" and ")} are not set` } };
+  }
+  if (!/^\d+-?[A-Za-z0-9_-]*\.apps\.googleusercontent\.com$/.test(clientId)) {
     return {
       connection: null,
-      problem: {
-        kind: "missing",
-        detail: "GOOGLE_DRIVE_FOLDER_ID is not set (a folder in your Drive, shared with the service account)",
-      },
+      problem: { kind: "unreadable", detail: `GOOGLE_CLIENT_ID لا يشبه معرف OAuth (${mask(clientId)}).` },
     };
   }
-  if (folderId && !/^[A-Za-z0-9_-]{6,180}$/.test(folderId)) {
-    return { connection: null, problem: { kind: "missing", detail: "GOOGLE_DRIVE_FOLDER_ID does not look like a Drive id." } };
+  if (folderId && !DRIVE_ID.test(folderId)) {
+    return { connection: null, problem: { kind: "folder", detail: "GOOGLE_DRIVE_FOLDER_ID does not look like a Drive id." } };
   }
-
-  const decoded = decodeJson(inline);
-  if (!decoded.text) return { connection: null, problem: { kind: "unreadable", detail: decoded.error ?? "" } };
-
-  let parsed: { client_email?: unknown; private_key?: unknown };
-  try {
-    parsed = JSON.parse(decoded.text) as { client_email?: unknown; private_key?: unknown };
-  } catch {
-    return { connection: null, problem: { kind: "unreadable", detail: "تعذّر قراءة المفتاح: ليست صيغة JSON صالحة." } };
-  }
-  const email = typeof parsed.client_email === "string" ? parsed.client_email.trim() : "";
-  const privateKey =
-    typeof parsed.private_key === "string" ? unquote(parsed.private_key).replace(/\\n/g, "\n").replace(/\r\n/g, "\n").trim() : "";
-
-  if (!/^[^@\s]+@[^@\s]+$/.test(email)) {
-    return { connection: null, problem: { kind: "unreadable", detail: "المفتاح لا يحتوي client_email." } };
-  }
-  if (!privateKey.includes("BEGIN PRIVATE KEY")) {
-    return { connection: null, problem: { kind: "unreadable", detail: "المفتاح لا يحتوي private_key." } };
-  }
-  return { connection: { email, privateKey, folderId, driveId }, problem: null };
+  return { connection: { clientId, clientSecret, refreshToken, folderId }, problem: null };
 }
 
 export function driveConnection(): DriveConnection | null {
   return parseDriveEnv(process.env).connection;
 }
 
-/* ---------- access token (JWT bearer, cached) ---------- */
+/* ---------- access token (refresh token grant, cached) ---------- */
 
-const b64url = (input: string | Buffer) =>
-  Buffer.from(input).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+let cache: { key: string; token: string; exp: number } | null = null;
 
-function signJwt(c: DriveConnection): string {
-  const now = Math.floor(Date.now() / 1000);
-  const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = b64url(
-    JSON.stringify({ iss: c.email, scope: DRIVE_SCOPE, aud: ACCESS_TOKEN_URL, iat: now, exp: now + 3600 }),
-  );
-  const signature = crypto.sign("sha256", Buffer.from(`${header}.${claims}`), { key: c.privateKey });
-  return `${header}.${claims}.${b64url(signature)}`;
-}
-
-let cache: { email: string; token: string; exp: number } | null = null;
-
-async function token(c: DriveConnection): Promise<string> {
-  if (cache && cache.email === c.email && cache.exp > Date.now() + 60_000) return cache.token;
+async function accessToken(c: DriveConnection, fresh = false): Promise<string> {
+  const key = c.refreshToken;
+  if (!fresh && cache && cache.key === key && cache.exp > Date.now() + 60_000) return cache.token;
   const res = await fetch(ACCESS_TOKEN_URL, {
     method: "POST",
     headers: FORM,
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signJwt(c) }),
+    body: new URLSearchParams({
+      client_id: c.clientId,
+      client_secret: c.clientSecret,
+      refresh_token: c.refreshToken,
+      grant_type: "refresh_token",
+    }),
     signal: AbortSignal.timeout(15_000),
   });
   const body = (await res.json().catch(() => null)) as
@@ -165,21 +115,23 @@ async function token(c: DriveConnection): Promise<string> {
   if (!res.ok || !body?.access_token) {
     throw new DriveError(res.status, body?.error_description ?? body?.error ?? `HTTP ${res.status}`);
   }
-  cache = { email: c.email, token: body.access_token, exp: Date.now() + (body.expires_in ?? 3600) * 1000 };
+  cache = { key, token: body.access_token, exp: Date.now() + (body.expires_in ?? 3600) * 1000 };
   return body.access_token;
 }
 
-const drivesParam = (c: DriveConnection) =>
-  c.driveId ? "supportsAllDrives=true&includeItemsFromAllDrives=true" : "supportsAllDrives=true";
-
-async function drive(c: DriveConnection, path: string, init: RequestInit = {}, timeoutMs = 15_000, freshToken = false) {
+async function drive(
+  c: DriveConnection,
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 15_000,
+  freshToken = false,
+) {
   if (freshToken) cache = null;
-  const res = await fetch(`${DRIVE_API}${path}`, {
+  return fetch(`${DRIVE_API}${path}`, {
     ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${await token(c)}` },
+    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${await accessToken(c, freshToken)}` },
     signal: AbortSignal.timeout(timeoutMs),
   });
-  return res;
 }
 
 const reason = async (res: Response): Promise<string> => {
@@ -188,35 +140,44 @@ const reason = async (res: Response): Promise<string> => {
   return typeof error === "string" ? `${error} (HTTP ${res.status})` : error?.message ?? `HTTP ${res.status}`;
 };
 
-/* ---------- the folder the app may use ---------- */
+/* ---------- the folder the app may use (it is created and owned by the app itself) ---------- */
 
-let appFolder: { key: string; id: string } | null = null;
+let appFolder: { refreshToken: string; id: string } | null = null;
 
 async function targetFolder(c: DriveConnection): Promise<string> {
-  if (c.folderId) return c.folderId;
-  if (appFolder && appFolder.key === c.driveId) return appFolder.id;
+  // explicit folder wins, but only if the app can actually use it; foreign folders are skipped
+  if (c.folderId) {
+    const res = await drive(
+      c,
+      `/drive/v3/files/${encodeURIComponent(c.folderId)}?fields=id,name,mimeType,trashed&supportsAllDrives=true`,
+    );
+    if (res.ok) {
+      const meta = (await res.json().catch(() => null)) as { mimeType?: string; trashed?: boolean } | null;
+      if (meta?.mimeType === "application/vnd.google-apps.folder" && !meta.trashed) return c.folderId;
+    }
+  }
+  if (appFolder && appFolder.refreshToken === c.refreshToken) return appFolder.id;
 
-  const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false and '${c.driveId}' in parents`);
-  const list = await drive(
-    c,
-    `/drive/v3/files?q=${q}&fields=files(id)&pageSize=1&driveId=${encodeURIComponent(c.driveId)}&corpora=drive&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+  const q = encodeURIComponent(
+    `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
   );
+  const list = await drive(c, `/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1&spaces=drive&supportsAllDrives=true`);
   let id = ((await list.json().catch(() => null)) as { files?: { id?: string }[] } | null)?.files?.[0]?.id;
   if (!id) {
-    const created = await drive(c, "/drive/v3/files?fields=id&supportsAllDrives=true", {
+    const created = await drive(c, "/drive/v3/files?fields=id", {
       method: "POST",
       headers: JSON_TYPE,
-      body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: "application/vnd.google-apps.folder", parents: [c.driveId] }),
+      body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: "application/vnd.google-apps.folder" }),
     });
     const body = (await created.json().catch(() => null)) as { id?: string } | null;
     id = body?.id;
     if (!created.ok || !id) throw new DriveError(created.status, await reason(created));
   }
-  appFolder = { key: c.driveId, id };
+  appFolder = { refreshToken: c.refreshToken, id };
   return id;
 }
 
-/** Link to the folder the app is allowed to use — shown in the dashboard. */
+/** Link to the folder the app uses — shown in the dashboard. */
 export async function driveFolderUrl(c: DriveConnection): Promise<string> {
   try {
     return `https://drive.google.com/drive/folders/${await targetFolder(c)}`;
@@ -237,7 +198,7 @@ export async function driveCreateUpload(
   const id = ((await ids.json().catch(() => null)) as { ids?: string[] } | null)?.ids?.[0];
   if (!ids.ok || !id) throw new DriveError(ids.status, await reason(ids));
 
-  const res = await drive(c, `/upload/drive/v3/files?uploadType=resumable&${drivesParam(c)}`, {
+  const res = await drive(c, "/upload/drive/v3/files?uploadType=resumable", {
     method: "POST",
     headers: {
       ...JSON_TYPE,
@@ -256,11 +217,11 @@ export type DriveMeta = { id: string; name: string; size: number; mimeType: stri
 
 const metaCache = new Map<string, { at: number; meta: DriveMeta }>();
 
-/** Metadata of a file inside the app's folder; null when it is missing, trashed, or somewhere else. */
+/** Metadata of a file the app itself created; null when missing, trashed, or in someone else's folder. */
 export async function driveMeta(c: DriveConnection, id: string, fresh = false): Promise<DriveMeta | null> {
   const cached = metaCache.get(id);
   if (!fresh && cached && Date.now() - cached.at < 5 * 60_000) return cached.meta;
-  const res = await drive(c, `/drive/v3/files/${id}?fields=id,name,size,mimeType,parents,trashed&${drivesParam(c)}`);
+  const res = await drive(c, `/drive/v3/files/${id}?fields=id,name,size,mimeType,parents,trashed`);
   if (!res.ok) return null;
   const file = (await res.json().catch(() => null)) as
     | { name?: string; size?: string; mimeType?: string; parents?: string[]; trashed?: boolean }
@@ -284,94 +245,58 @@ export async function driveMeta(c: DriveConnection, id: string, fresh = false): 
 }
 
 export function driveDownload(c: DriveConnection, id: string, range?: string) {
-  return drive(
-    c,
-    `/drive/v3/files/${id}?alt=media&${drivesParam(c)}`,
-    range ? { headers: { Range: range } } : {},
-    60_000,
-  );
+  return drive(c, `/drive/v3/files/${id}?alt=media`, range ? { headers: { Range: range } } : {}, 60_000);
 }
 
 export async function driveDelete(c: DriveConnection, id: string) {
   metaCache.delete(id);
-  await drive(c, `/drive/v3/files/${id}?${drivesParam(c)}`, { method: "DELETE" });
+  await drive(c, `/drive/v3/files/${id}`, { method: "DELETE" });
 }
 
 /* ---------- the two Google calls the setup needs ---------- */
 
-/** Whether Google accepts the key, and the email of the service account. */
-export async function checkDriveAccount(
-  c: DriveConnection,
-): Promise<DriveStatus> {
+/** Full check: keys exist, Google accepts them, the app's folder is usable. */
+export async function checkDrive(): Promise<DriveStatus> {
+  const { connection, problem } = parseDriveEnv(process.env);
+  if (!connection) return { ok: false, problem: problem ?? { kind: "missing", detail: "" } };
+
+  let account: string;
   try {
-    const res = await drive(c, "/drive/v3/about?fields=user(emailAddress)", {}, 10_000, true);
+    const res = await drive(connection, "/drive/v3/about?fields=user(emailAddress)", {}, 10_000, true);
     const body = (await res.json().catch(() => null)) as { user?: { emailAddress?: string } } | null;
-    if (res.status === 401 || res.status === 403) {
-      return { ok: false, problem: { kind: "auth", detail: `${res.status === 401 ? "unauthorized_client" : "insufficientPermissions"} (HTTP ${res.status})` } };
+    if (res.status === 401 || res.status === 400) {
+      return {
+        ok: false,
+        problem: {
+          kind: "auth",
+          detail: `${res.status === 401 ? "unauthorized_client" : "invalid_grant"} (HTTP ${res.status}) — مفتاح GOOGLE_REFRESH_TOKEN غير صالح أو أُلغي، أنشئه من جديد بأداة scripts/google-refresh-token.mjs`,
+        },
+      };
     }
     if (!res.ok) return { ok: false, problem: { kind: "network", detail: `HTTP ${res.status}` } };
-    return { ok: true, account: body?.user?.emailAddress ?? c.email, folderId: "", sharedDrive: false };
+    account = body?.user?.emailAddress ?? "الحساب";
   } catch (err) {
     const api = err instanceof DriveError ? err : null;
     return {
       ok: false,
       problem: {
-        kind: api && (api.status === 401 || api.status === 403 || api.status === 400) ? "auth" : "network",
+        kind: api && (api.status === 401 || api.status === 400 || api.status === 403) ? "auth" : "network",
         detail: api ? api.reason : err instanceof Error ? err.message : "network error",
       },
     };
   }
-}
 
-/** Whether the shared folder exists, is a folder, is not trashed, and is writable by the service account. */
-export async function checkDriveFolder(c: DriveConnection): Promise<DriveProblem | null> {
-  if (c.driveId) {
-    const res = await drive(
-      c,
-      `/drive/v3/drives/${encodeURIComponent(c.driveId)}?fields=id,name&supportsAllDrives=true`,
-    );
-    if (res.status === 404) return { kind: "drive", detail: "لم يُعثر على هذا القرص المشترك. تحقق من المعرف ومن أن حساب الخدمة عضو فيه بصلاحية Editor." };
-    if (!res.ok) return { kind: "drive", detail: `HTTP ${res.status}` };
-    return null;
+  try {
+    const folder = await targetFolder(connection);
+    return { ok: true, account, folderId: folder, sharedDrive: false };
+  } catch (err) {
+    const api = err instanceof DriveError ? err : null;
+    return {
+      ok: false,
+      problem: {
+        kind: "folder",
+        detail: api ? api.reason : err instanceof Error ? err.message : "تعذّر إنشاء أو فتح مجلد المشروع في Drive",
+      },
+    };
   }
-
-  const folder = c.folderId;
-  const res = await drive(
-    c,
-    `/drive/v3/files/${encodeURIComponent(folder)}?fields=id,name,trashed,mimeType,capabilities(canAddChildren)&${drivesParam(c)}`,
-  );
-  if (res.status === 404) {
-    return { kind: "folder", detail: "لم يُعثر على المجلد. تحقق من المعرف، وأن المجلد مُشارَك مع حساب الخدمة." };
-  }
-  if (!res.ok) return { kind: "network", detail: `HTTP ${res.status}` };
-
-  const meta = (await res.json().catch(() => null)) as
-    | { trashed?: boolean; mimeType?: string; name?: string; capabilities?: { canAddChildren?: boolean } }
-    | null;
-  if (!meta) return { kind: "network", detail: "استجابة غير مفهومة من Google." };
-  if (meta.trashed) return { kind: "folder", detail: "المجلد في المهملات. استرجعه من Google Drive ثم أعد المحاولة." };
-  if (meta.mimeType !== "application/vnd.google-apps.folder") {
-    return { kind: "folder", detail: "هذا المعرف لعنصر ليس مجلدًا. أنشئ مجلدًا وشاركه مع حساب الخدمة." };
-  }
-  if (meta.capabilities?.canAddChildren === false) {
-    return { kind: "folder", detail: "المجلد مُشارَك بصلاحية قراءة فقط. اجعل حساب الخدمة Editor." };
-  }
-  return null;
-}
-
-/** Full check used by the dashboard: key parses, Google accepts it, the folder is usable. */
-export async function checkDrive(): Promise<DriveStatus> {
-  const { connection, problem } = parseDriveEnv(process.env);
-  if (!connection) return { ok: false, problem: problem ?? { kind: "missing", detail: "" } };
-
-  const account = await checkDriveAccount(connection);
-  if (!account.ok) return account;
-
-  const folderProblem = await checkDriveFolder(connection).catch((err: unknown) => ({
-    kind: "network" as const,
-    detail: err instanceof Error ? err.message : "network error",
-  }));
-  if (folderProblem) return { ok: false, problem: folderProblem };
-
-  return { ok: true, account: account.account, folderId: await targetFolder(connection), sharedDrive: Boolean(connection.driveId) };
 }

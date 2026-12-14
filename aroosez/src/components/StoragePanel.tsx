@@ -81,9 +81,9 @@ export default function StoragePanel({ status }: Props) {
           الملفات الجديدة تُحفظ مؤقتًا في قاعدة البيانات إلى أن يُصلَح هذا. الحلول الشائعة:
         </p>
         <ul className="mt-2 list-disc space-y-1 ps-6 leading-relaxed text-ink/90">
-          <li>«مفتاح الخدمة»: تأكد أن القيمة في <bdi dir="ltr">GOOGLE_SERVICE_ACCOUNT</bdi> هي محتوى ملف الـ JSON كاملًا وليست مساره.</li>
-          <li>«المجلد غير متاح»: تأكد أن المجلد أُنشئ في Drive الخاص بالمدرسة، ومُشارَك مع البريد الموجود في حقل client_email داخل المفتاح بصلاحية «محرر» (Editor).</li>
-          <li>«Google رفض المفتاح»: فعّل Google Drive API في المشروع، وتأكد أن المفتاح لم يُحذَف أو ينتهي صلاحيته.</li>
+          <li>«مفتاح تحديث غير صالح»: أنشئ مفتاحًا جديدًا بالأداة <bdi dir="ltr">scripts/google-refresh-token.mjs</bdi> وحدث GOOGLE_REFRESH_TOKEN.</li>
+          <li>«تعذّر الاتصال بـ Google»: تأكد من تفعيل Google Drive API في المشروع وأن المشروع والأذونات (scope <bdi dir="ltr">drive.file</bdi>) منشورة بوضع Production.</li>
+          <li>يُفضّل تفعيل وضع Production في OAuth consent screen، وإلا انتهى رمز التحديث خلال ٧ أيام (وضع Testing).</li>
           <li>بعد التصحيح من لوحة Vercel (Settings ← Environment Variables ثم Redeploy) ستختفي هذه الرسالة تلقائيًا.</li>
         </ul>
       </section>
@@ -105,12 +105,14 @@ export default function StoragePanel({ status }: Props) {
         <summary className="cursor-pointer font-semibold text-palm">أريد نقل التخزين إلى Google Drive (اختياري)</summary>
         <ol className="mt-3 list-decimal space-y-2 ps-6">
           <li>من <bdi dir="ltr">console.cloud.google.com</bdi> أنشئ مشروعًا وفعّل <bdi dir="ltr">Google Drive API</bdi>.</li>
-          <li>من Credentials أنشئ Service Account ثم Key من نوع JSON. الملف ينزل تلقائيًا إلى جهازك.</li>
-          <li>في Drive أنشئ مجلدًا وشاركه مع البريد الذي يبدأ بـ <bdi dir="ltr">…@….iam.gserviceaccount.com</bdi> الموجود داخل الملف بصلاحية «محرر»، وافتحه وانسخ معرّفه من الرابط (الجزء بعد /folders/).</li>
+          <li>من Credentials أنشئ <bdi dir="ltr">OAuth client ID</bdi> من نوع Web application. أضف في Authorized redirect URIs العنوان <bdi dir="ltr">http://localhost:8787/callback</bdi>.</li>
+          <li>من جهازك نفّذ أداة <bdi dir="ltr">scripts/google-refresh-token.mjs</bdi> ووافق بحساب Google الذي تريد الملفات عليه؛ تطبع لك ثلاثة قيم جاهزة.</li>
+          <li>من OAuth consent screen اجعل التطبيق في وضع <bdi dir="ltr">Production</bdi> حتى لا ينتهي رمز التحديث خلال ٧ أيام.</li>
           <li>
             في Vercel ← Settings ← Environment Variables أضف متغيرين:
-            <code dir="ltr" className="mt-1 block rounded bg-white px-2 py-1.5 [overflow-wrap:anywhere]">GOOGLE_SERVICE_ACCOUNT</code>
-            <code dir="ltr" className="mt-1 block rounded bg-white px-2 py-1.5 [overflow-wrap:anywhere]">GOOGLE_DRIVE_FOLDER_ID</code>
+            <code dir="ltr" className="mt-1 block rounded bg-white px-2 py-1.5 [overflow-wrap:anywhere]">GOOGLE_CLIENT_ID</code>
+            <code dir="ltr" className="mt-1 block rounded bg-white px-2 py-1.5 [overflow-wrap:anywhere]">GOOGLE_CLIENT_SECRET</code>
+            <code dir="ltr" className="mt-1 block rounded bg-white px-2 py-1.5 [overflow-wrap:anywhere]">GOOGLE_REFRESH_TOKEN</code>
           </li>
           <li>أعد النشر (Redeploy). ستظهر هنا حالة «يعمل» ورابط المجلد.</li>
         </ol>
