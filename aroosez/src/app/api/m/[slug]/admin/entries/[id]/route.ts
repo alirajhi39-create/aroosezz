@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { entries, media } from "@/db/schema";
 import { fail, requireAdmin } from "@/lib/server";
-import { deleteByUrl } from "@/lib/storage";
+import { removeByUrl } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +43,6 @@ export async function DELETE(req: Request, { params }: Ctx) {
     .returning({ mediaId: entries.mediaId, mediaUrl: entries.mediaUrl });
   if (!deleted[0]) return fail("المشاركة غير موجودة.", 404);
   if (deleted[0].mediaId) await db.delete(media).where(eq(media.id, deleted[0].mediaId));
-  await deleteByUrl(deleted[0].mediaUrl);
+  await removeByUrl(deleted[0].mediaUrl);
   return Response.json({ ok: true });
 }

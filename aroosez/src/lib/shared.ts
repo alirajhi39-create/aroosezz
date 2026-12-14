@@ -127,8 +127,10 @@ export const LIMITS = {
   card: 160,
   caption: 140,
   imageBytes: 10 * MB,
-  /** videos uploaded straight to object storage */
+  /** videos uploaded straight to Supabase Storage (its default per-file cap) */
   videoBytes: 50 * MB,
+  /** videos uploaded straight to Cloudflare R2 or Google Drive */
+  videoBytesLarge: 100 * MB,
   /** videos kept in the database (fallback when no storage is configured) */
   videoBytesDb: 25 * MB,
 };
@@ -173,6 +175,11 @@ export function entryMediaType(fileName: string, fileType: string): MediaInfo | 
   const extension = fileName.toLowerCase().split(".").pop() ?? "";
   return ENTRY_MEDIA[ENTRY_MEDIA_EXT[extension] ?? ""] ?? null;
 }
+
+/* ---------- Deployment diagnostics (shown when the database is not usable) ---------- */
+
+export type SetupProblemKind = "no-database-url" | "unreachable" | "no-schema" | "unknown";
+export type SetupProblem = { kind: SetupProblemKind; detail: string };
 
 /* ---------- Arabic formatting (deterministic on server and client) ---------- */
 
