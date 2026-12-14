@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import {
   ACCESS_TOKEN_URL,
   DRIVE_API,
@@ -12,7 +10,8 @@ import {
 /*
  * Google Drive as file storage, connected with a service account — two variables, like any key.
  *
- *   GOOGLE_SERVICE_ACCOUNT     the service-account key JSON (from Google Cloud → Credentials)
+ *   GOOGLE_SERVICE_ACCOUNT     the service-account key JSON (from Google Cloud → Credentials),
+ *                              copied as a single variable (real or \n-escaped line breaks)
  *   GOOGLE_DRIVE_FOLDER_ID     a folder in YOUR Drive, shared with the service account's email
  *
  * A service account has no storage of its own on a personal account, so the school shares one
@@ -86,22 +85,13 @@ function decodeJson(raw: string): { text?: string; error?: string } {
   return { error: "تعذّر قراءة المفتاح: ليست صيغة JSON صالحة. انسخه كما هو من Google Cloud (يبدأ بـ { وينتهي بـ })." };
 }
 
-const readFile = (file: string) => {
-  try {
-    return fs.readFileSync(path.isAbsolute(file) ? file : path.join(process.cwd(), file), "utf8");
-  } catch {
-    return "";
-  }
-};
-
 /** Parses env into a connection or a precise problem. Pure, safe anywhere. */
 export function parseDriveEnv(env: DriveEnv): DriveState {
   const inline = env.GOOGLE_SERVICE_ACCOUNT?.trim();
-  const file = env.GOOGLE_SERVICE_ACCOUNT_FILE?.trim();
   const folderId = unquote(env.GOOGLE_DRIVE_FOLDER_ID ?? "");
   const driveId = unquote(env.GOOGLE_DRIVE_ID ?? "");
 
-  if (!inline && !file) {
+  if (!inline) {
     return { connection: null, problem: { kind: "missing", detail: "GOOGLE_SERVICE_ACCOUNT is not set" } };
   }
   // a shared drive can host the folder; nothing else is required
@@ -118,11 +108,7 @@ export function parseDriveEnv(env: DriveEnv): DriveState {
     return { connection: null, problem: { kind: "missing", detail: "GOOGLE_DRIVE_FOLDER_ID does not look like a Drive id." } };
   }
 
-  const raw = inline || readFile(file!);
-  if (!raw.trim()) {
-    return { connection: null, problem: { kind: "unreadable", detail: "تعذّر فتح ملف مفتاح الخدمة." } };
-  }
-  const decoded = decodeJson(raw);
+  const decoded = decodeJson(inline);
   if (!decoded.text) return { connection: null, problem: { kind: "unreadable", detail: decoded.error ?? "" } };
 
   let parsed: { client_email?: unknown; private_key?: unknown };

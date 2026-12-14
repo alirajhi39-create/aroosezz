@@ -244,7 +244,7 @@ export async function storageStatus(): Promise<StorageStatus> {
     }
   }
 
-  const hasKey = Boolean(process.env.GOOGLE_SERVICE_ACCOUNT?.trim() || process.env.GOOGLE_SERVICE_ACCOUNT_FILE?.trim());
+  const hasKey = Boolean(process.env.GOOGLE_SERVICE_ACCOUNT?.trim());
   const parsed = parseDriveEnv(process.env);
   if (!parsed.connection) {
     const kind = parsed.problem?.kind ?? "missing";

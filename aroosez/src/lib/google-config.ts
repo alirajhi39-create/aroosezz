@@ -2,7 +2,6 @@
 
 export type DriveEnv = Record<string, string | undefined> & {
   GOOGLE_SERVICE_ACCOUNT?: string;
-  GOOGLE_SERVICE_ACCOUNT_FILE?: string;
   GOOGLE_DRIVE_FOLDER_ID?: string;
   GOOGLE_DRIVE_ID?: string;
 };
