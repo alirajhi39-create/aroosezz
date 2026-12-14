@@ -1,264 +1,210 @@
 import { AwsClient } from "aws4fetch";
-import {
-  DRIVE_ID,
-  driveAbout,
-  driveCreateUpload,
-  driveDelete,
-  driveMeta,
-  googleClient,
-  googleConnection,
-  type GoogleConnection,
-} from "@/lib/google";
-import { LIMITS } from "@/lib/shared";
 
 /*
- * File storage for uploads (photos, videos, drawings, sounds, backgrounds).
+ * Object storage for uploaded files (photos, videos, drawings, sounds, backgrounds).
  *
- * One provider is used, in this order of preference:
+ * Configure ONE provider through environment variables:
  *
- *   Supabase Storage   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET (public bucket)
- *   Cloudflare R2      R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL
- *   Google Drive       GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET + an account connected from the dashboard
+ *   Supabase Storage
+ *     SUPABASE_URL                 https://<project>.supabase.co
+ *     SUPABASE_SERVICE_ROLE_KEY    service-role (secret) key — server side only
+ *     SUPABASE_STORAGE_BUCKET      public bucket name (default: "media")
  *
- * With a provider, browsers upload straight to it through a short-lived upload URL and the
- * database keeps only the file's URL. Without one, files fall back to the database.
+ *   Cloudflare R2
+ *     R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+ *     R2_PUBLIC_URL                public base URL of the bucket (r2.dev or custom domain)
+ *
+ * When configured, browsers upload straight to the bucket with a short-lived signed URL and the
+ * database keeps only the public URL. Without configuration the site falls back to the database.
  */
 
-export type StorageProvider = "supabase" | "r2" | "gdrive";
-export type UploadTarget = { uploadUrl: string; headers: Record<string, string>; publicUrl: string };
-export type StoredInfo = { folder: string; size: number; contentType: string };
+export type StorageProvider = "supabase" | "r2";
 
-type NewUpload = {
-  /** "entries" for participations, "site" for the dashboard's sounds and backgrounds */
-  folder: "entries" | "site";
-  name: string;
-  contentType: string;
-  size: number;
-  /** origin of the site the browser uploads from */
-  origin: string;
-};
-
-export type Storage = {
-  provider: StorageProvider;
-  /** largest video accepted, in bytes */
-  videoLimit: number;
-  createUpload(o: NewUpload): Promise<UploadTarget>;
-  /** What is stored behind one of our URLs, or null when it is not ours / does not exist. */
-  inspect(url: string): Promise<StoredInfo | null>;
-  remove(url: string): Promise<void>;
-  check(): Promise<{ ok: boolean; error?: string; account?: string }>;
-};
+type Supabase = { provider: "supabase"; base: string; key: string; bucket: string; publicBase: string };
+type R2 = { provider: "r2"; endpoint: string; bucket: string; publicBase: string; client: AwsClient };
 
 const trim = (value: string) => value.trim().replace(/\/+$/, "");
-const timeout = (ms = 15_000) => AbortSignal.timeout(ms);
-const KEY = /^[a-z0-9][a-z0-9/_.-]{2,200}$/i;
-const type = (res: Response) => (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
 
-/* ---------- Supabase Storage ---------- */
-
-function supabase(): Storage | null {
+function config(): Supabase | R2 | null {
   const env = process.env;
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
-  const base = trim(env.SUPABASE_URL);
-  const key = env.SUPABASE_SERVICE_ROLE_KEY.trim();
-  const bucket = (env.SUPABASE_STORAGE_BUCKET || "media").trim();
-  const publicBase = `${base}/storage/v1/object/public/${bucket}`;
-  const auth = { apikey: key, Authorization: `Bearer ${key}` };
-  const keyOf = (url: string) => {
-    if (!url.startsWith(`${publicBase}/`)) return null;
-    const k = url.slice(publicBase.length + 1);
-    return KEY.test(k) && !k.includes("..") ? k : null;
-  };
-
-  return {
-    provider: "supabase",
-    videoLimit: LIMITS.videoBytes,
-    async createUpload(o) {
-      const k = `${o.folder}/${o.name}`;
-      const res = await fetch(`${base}/storage/v1/object/upload/sign/${bucket}/${k}`, {
-        method: "POST",
-        headers: auth,
-        signal: timeout(),
-      });
-      const body = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
-      if (!res.ok || !body?.url) throw new Error(body?.message ?? `Supabase sign failed (${res.status})`);
-      return {
-        uploadUrl: `${base}/storage/v1${body.url}`,
-        headers: { "Content-Type": o.contentType },
-        publicUrl: `${publicBase}/${k}`,
-      };
-    },
-    async inspect(url) {
-      const k = keyOf(url);
-      if (!k) return null;
-      const res = await fetch(`${base}/storage/v1/object/${bucket}/${k}`, { method: "HEAD", headers: auth, signal: timeout() });
-      if (!res.ok) return null;
-      return { folder: k.split("/")[0], size: Number(res.headers.get("content-length") ?? 0), contentType: type(res) };
-    },
-    async remove(url) {
-      const k = keyOf(url);
-      if (!k) return;
-      await fetch(`${base}/storage/v1/object/${bucket}/${k}`, { method: "DELETE", headers: auth, signal: timeout() });
-    },
-    async check() {
-      const res = await fetch(`${base}/storage/v1/bucket/${bucket}`, { headers: auth, signal: timeout(6000) });
-      const body = (await res.json().catch(() => null)) as { public?: boolean; message?: string } | null;
-      if (!res.ok) return { ok: false, error: body?.message ?? `HTTP ${res.status}` };
-      if (body?.public === false) return { ok: false, error: "الحاوية (bucket) ليست عامة، فلن تظهر الملفات للزوار." };
-      return { ok: true };
-    },
-  };
-}
-
-/* ---------- Cloudflare R2 ---------- */
-
-function r2(): Storage | null {
-  const env = process.env;
-  if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_PUBLIC_URL) {
-    return null;
+  if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
+    const base = trim(env.SUPABASE_URL);
+    const bucket = (env.SUPABASE_STORAGE_BUCKET || "media").trim();
+    return {
+      provider: "supabase",
+      base,
+      key: env.SUPABASE_SERVICE_ROLE_KEY.trim(),
+      bucket,
+      publicBase: `${base}/storage/v1/object/public/${bucket}`,
+    };
   }
-  const endpoint = `https://${env.R2_ACCOUNT_ID.trim()}.r2.cloudflarestorage.com/${env.R2_BUCKET.trim()}`;
-  const publicBase = trim(env.R2_PUBLIC_URL);
-  const client = new AwsClient({
-    accessKeyId: env.R2_ACCESS_KEY_ID.trim(),
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY.trim(),
-    service: "s3",
-    region: "auto",
-  });
-  const keyOf = (url: string) => {
-    if (!url.startsWith(`${publicBase}/`)) return null;
-    const k = url.slice(publicBase.length + 1);
-    return KEY.test(k) && !k.includes("..") ? k : null;
-  };
+  if (env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET && env.R2_PUBLIC_URL) {
+    return {
+      provider: "r2",
+      endpoint: `https://${env.R2_ACCOUNT_ID.trim()}.r2.cloudflarestorage.com`,
+      bucket: env.R2_BUCKET.trim(),
+      publicBase: trim(env.R2_PUBLIC_URL),
+      client: new AwsClient({
+        accessKeyId: env.R2_ACCESS_KEY_ID.trim(),
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY.trim(),
+        service: "s3",
+        region: "auto",
+      }),
+    };
+  }
+  return null;
+}
 
+const supabaseAuth = (c: Supabase) => ({ apikey: c.key, Authorization: `Bearer ${c.key}` });
+const timeout = () => AbortSignal.timeout(15000);
+
+export function storageProvider(): StorageProvider | null {
+  return config()?.provider ?? null;
+}
+
+export function publicUrl(key: string): string {
+  const c = config();
+  if (!c) throw new Error("Storage is not configured");
+  return `${c.publicBase}/${key}`;
+}
+
+/** The object key when the URL points into our bucket, otherwise null. */
+export function storageKeyFromUrl(url: string): string | null {
+  const c = config();
+  if (!c || !url.startsWith(`${c.publicBase}/`)) return null;
+  const key = url.slice(c.publicBase.length + 1);
+  return /^[a-z0-9][a-z0-9/_.-]{2,200}$/i.test(key) && !key.includes("..") ? key : null;
+}
+
+/** A short-lived URL the browser can PUT the file to, plus the public URL it will have. */
+export async function createUpload(
+  key: string,
+  contentType: string,
+): Promise<{ uploadUrl: string; headers: Record<string, string>; publicUrl: string }> {
+  const c = config();
+  if (!c) throw new Error("Storage is not configured");
+
+  if (c.provider === "supabase") {
+    const res = await fetch(`${c.base}/storage/v1/object/upload/sign/${c.bucket}/${key}`, {
+      method: "POST",
+      headers: supabaseAuth(c),
+      signal: timeout(),
+    });
+    const body = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
+    if (!res.ok || !body?.url) throw new Error(body?.message ?? `Supabase sign failed (${res.status})`);
+    return {
+      uploadUrl: `${c.base}/storage/v1${body.url}`,
+      headers: { "Content-Type": contentType },
+      publicUrl: `${c.publicBase}/${key}`,
+    };
+  }
+
+  const signed = await c.client.sign(
+    new Request(`${c.endpoint}/${c.bucket}/${key}?X-Amz-Expires=900`, {
+      method: "PUT",
+      headers: { "Content-Type": contentType },
+    }),
+    { aws: { signQuery: true, allHeaders: true } },
+  );
   return {
-    provider: "r2",
-    videoLimit: LIMITS.videoBytesLarge,
-    async createUpload(o) {
-      const k = `${o.folder}/${o.name}`;
-      const signed = await client.sign(
-        new Request(`${endpoint}/${k}?X-Amz-Expires=900`, { method: "PUT", headers: { "Content-Type": o.contentType } }),
-        { aws: { signQuery: true, allHeaders: true } },
-      );
-      return { uploadUrl: signed.url, headers: { "Content-Type": o.contentType }, publicUrl: `${publicBase}/${k}` };
-    },
-    async inspect(url) {
-      const k = keyOf(url);
-      if (!k) return null;
-      const res = await client.fetch(`${endpoint}/${k}`, { method: "HEAD", signal: timeout() });
-      if (!res.ok) return null;
-      return { folder: k.split("/")[0], size: Number(res.headers.get("content-length") ?? 0), contentType: type(res) };
-    },
-    async remove(url) {
-      const k = keyOf(url);
-      if (!k) return;
-      await client.fetch(`${endpoint}/${k}`, { method: "DELETE", signal: timeout() });
-    },
-    async check() {
-      const res = await client.fetch(`${endpoint}?list-type=2&max-keys=1`, { signal: timeout(6000) });
-      return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
-    },
+    uploadUrl: signed.url,
+    headers: { "Content-Type": contentType },
+    publicUrl: `${c.publicBase}/${key}`,
   };
 }
 
-/* ---------- Google Drive ---------- */
-
-const DRIVE_URL = /^\/api\/drive\/([A-Za-z0-9_-]{10,120})$/;
-
-function gdrive(c: GoogleConnection): Storage {
-  const idOf = (url: string) => {
-    const id = DRIVE_URL.exec(url)?.[1];
-    return id && DRIVE_ID.test(id) ? id : null;
-  };
-
+/** Size and type of a stored object, or null when it does not exist. */
+export async function headObject(key: string): Promise<{ size: number; contentType: string } | null> {
+  const c = config();
+  if (!c) return null;
+  const res =
+    c.provider === "supabase"
+      ? await fetch(`${c.base}/storage/v1/object/${c.bucket}/${key}`, {
+          method: "HEAD",
+          headers: supabaseAuth(c),
+          signal: timeout(),
+        })
+      : await c.client.fetch(`${c.endpoint}/${c.bucket}/${key}`, { method: "HEAD", signal: timeout() });
+  if (!res.ok) return null;
   return {
-    provider: "gdrive",
-    videoLimit: LIMITS.videoBytesLarge,
-    async createUpload(o) {
-      // Drive has no folders-in-names: the prefix marks what the file is for.
-      const { uploadUrl, id } = await driveCreateUpload(c, {
-        name: `${o.folder}-${o.name}`,
-        contentType: o.contentType,
-        size: o.size,
-        origin: o.origin,
-      });
-      // Files are shown through the site itself (/api/drive/<id>), so they need no public sharing.
-      return { uploadUrl, headers: { "Content-Type": o.contentType }, publicUrl: `/api/drive/${id}` };
-    },
-    async inspect(url) {
-      const id = idOf(url);
-      if (!id) return null;
-      const meta = await driveMeta(c, id, true);
-      if (!meta) return null;
-      return { folder: meta.name.split("-")[0], size: meta.size, contentType: meta.mimeType };
-    },
-    async remove(url) {
-      const id = idOf(url);
-      if (id) await driveDelete(c, id);
-    },
-    async check() {
-      const about = await driveAbout(c);
-      return { ok: true, account: about.email ?? c.email };
-    },
+    size: Number(res.headers.get("content-length") ?? 0),
+    contentType: (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase(),
   };
 }
 
-/* ---------- public API ---------- */
-
-export async function getStorage(): Promise<Storage | null> {
-  const direct = supabase() ?? r2();
-  if (direct) return direct;
-  const google = await googleConnection();
-  return google ? gdrive(google) : null;
+/** Server-side upload (used for the dashboard's sounds and backgrounds). Returns the public URL. */
+export async function putObject(key: string, data: Buffer, contentType: string): Promise<string> {
+  const c = config();
+  if (!c) throw new Error("Storage is not configured");
+  const body = new Uint8Array(data);
+  const res =
+    c.provider === "supabase"
+      ? await fetch(`${c.base}/storage/v1/object/${c.bucket}/${key}`, {
+          method: "POST",
+          headers: { ...supabaseAuth(c), "Content-Type": contentType, "x-upsert": "true" },
+          body,
+          signal: AbortSignal.timeout(60000),
+        })
+      : await c.client.fetch(`${c.endpoint}/${c.bucket}/${key}`, {
+          method: "PUT",
+          headers: { "Content-Type": contentType },
+          body,
+          signal: AbortSignal.timeout(60000),
+        });
+  if (!res.ok) throw new Error(`Storage upload failed (${res.status})`);
+  return `${c.publicBase}/${key}`;
 }
 
-/** Deletes a stored file by its URL when it belongs to the active storage. Never throws. */
-export async function removeByUrl(url: string | null | undefined): Promise<void> {
+export async function deleteObject(key: string): Promise<void> {
+  const c = config();
+  if (!c) return;
+  if (c.provider === "supabase") {
+    await fetch(`${c.base}/storage/v1/object/${c.bucket}/${key}`, {
+      method: "DELETE",
+      headers: supabaseAuth(c),
+      signal: timeout(),
+    });
+  } else {
+    await c.client.fetch(`${c.endpoint}/${c.bucket}/${key}`, { method: "DELETE", signal: timeout() });
+  }
+}
+
+/** Removes a file by its public URL if it lives in our bucket. Never throws. */
+export async function deleteByUrl(url: string | null | undefined): Promise<void> {
   if (!url) return;
+  const key = storageKeyFromUrl(url);
+  if (!key) return;
   try {
-    await (await getStorage())?.remove(url);
+    await deleteObject(key);
   } catch (err) {
     console.error("storage delete failed", err);
   }
 }
 
-export type StorageStatus = {
-  provider: StorageProvider | null;
-  ok: boolean;
-  error?: string;
-  /** connected Google account, when known */
-  account?: string;
-  /**
-   * unavailable: no Google OAuth client configured
-   * ready:       client configured, waiting for the supervisor to connect an account
-   * connected:   an account is connected from the dashboard (can be disconnected there)
-   * env:         the refresh token is provided through the environment
-   */
-  google: "unavailable" | "ready" | "connected" | "env";
-};
+export type StorageStatus = { provider: StorageProvider | null; ok: boolean; error?: string };
 
-/** Live status for the dashboard: which storage is active and whether it answers. */
-export async function storageStatus(): Promise<StorageStatus> {
-  let google: StorageStatus["google"] = "unavailable";
+/** Live check shown in the dashboard: are the keys present and does the bucket answer? */
+export async function checkStorage(): Promise<StorageStatus> {
+  const c = config();
+  if (!c) return { provider: null, ok: false };
   try {
-    if (googleClient()) {
-      const connection = await googleConnection();
-      google = connection ? (connection.fromEnv ? "env" : "connected") : "ready";
+    if (c.provider === "supabase") {
+      const res = await fetch(`${c.base}/storage/v1/bucket/${c.bucket}`, {
+        headers: supabaseAuth(c),
+        signal: AbortSignal.timeout(6000),
+      });
+      const body = (await res.json().catch(() => null)) as { public?: boolean; message?: string } | null;
+      if (!res.ok) return { provider: c.provider, ok: false, error: body?.message ?? `HTTP ${res.status}` };
+      if (body?.public === false) {
+        return { provider: c.provider, ok: false, error: "الحاوية (bucket) ليست عامة، فلن تظهر الملفات للزوار." };
+      }
+      return { provider: c.provider, ok: true };
     }
-    const storage = await getStorage();
-    if (!storage) return { provider: null, ok: false, google };
-    try {
-      const result = await storage.check();
-      return { provider: storage.provider, google, ...result };
-    } catch (err) {
-      return {
-        provider: storage.provider,
-        ok: false,
-        google,
-        error: err instanceof Error ? err.message : "تعذّر الاتصال",
-      };
-    }
+    const res = await c.client.fetch(`${c.endpoint}/${c.bucket}?list-type=2&max-keys=1`, {
+      signal: AbortSignal.timeout(6000),
+    });
+    return res.ok ? { provider: c.provider, ok: true } : { provider: c.provider, ok: false, error: `HTTP ${res.status}` };
   } catch (err) {
-    return { provider: null, ok: false, google, error: err instanceof Error ? err.message : undefined };
+    return { provider: c.provider, ok: false, error: err instanceof Error ? err.message : "تعذّر الاتصال" };
   }
 }

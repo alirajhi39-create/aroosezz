@@ -16,7 +16,7 @@ import {
   toInfo,
   verifyPass,
 } from "@/lib/server";
-import { storageStatus } from "@/lib/storage";
+import { checkStorage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -122,7 +122,7 @@ export async function GET(req: Request, { params }: Ctx) {
   if (!ini) return fail(UNAUTHORIZED, 401);
   const [list, storage] = await Promise.all([
     listEntries(ini.id, { includeHidden: true, limit: 1000 }),
-    storageStatus(),
+    checkStorage(),
   ]);
   return Response.json({ initiative: toInfo(ini), entries: list, storage });
 }

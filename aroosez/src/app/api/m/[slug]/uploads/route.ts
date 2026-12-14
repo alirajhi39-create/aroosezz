@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { clientIp, fail, getInitiative, rateLimit, requestOrigin } from "@/lib/server";
+import { clientIp, fail, getInitiative, rateLimit } from "@/lib/server";
 import { LIMITS, arNum, entryMediaType } from "@/lib/shared";
-import { getStorage } from "@/lib/storage";
+import { createUpload, storageProvider } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Step 1 of a media participation: the browser asks where to put the file.
- * With a storage provider it gets a short-lived upload URL and sends the file straight there;
- * the entry is then created with the file's URL only.
+ * With object storage configured it gets a short-lived signed URL and uploads directly to the
+ * bucket; the entry is then created with the resulting public URL only.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -31,8 +31,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     return fail("صيغة الملف غير مدعومة. الصور: JPG أو PNG أو WebP أو GIF أو AVIF. المقاطع: MP4 أو MOV أو M4V أو WebM أو OGG.", 415);
   }
 
-  const storage = await getStorage().catch(() => null);
-  const limit = info.kind === "image" ? LIMITS.imageBytes : (storage?.videoLimit ?? LIMITS.videoBytesDb);
+  const provider = storageProvider();
+  const limit = info.kind === "image" ? LIMITS.imageBytes : provider ? LIMITS.videoBytes : LIMITS.videoBytesDb;
   if (size <= 0 || size > limit) {
     const mb = arNum(Math.round(limit / 1024 / 1024));
     return fail(
@@ -43,21 +43,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     );
   }
 
-  if (storage) {
+  if (provider) {
     try {
-      const upload = await storage.createUpload({
-        folder: "entries",
-        name: `${randomUUID()}.${info.ext}`,
-        contentType: info.contentType,
-        size,
-        origin: requestOrigin(req),
-      });
+      const upload = await createUpload(`entries/${randomUUID()}.${info.ext}`, info.contentType);
       return Response.json({ mode: "storage", kind: info.kind, ...upload });
     } catch (err) {
       // Storage is configured but not answering: keep participation working through the database.
-      console.error("storage upload session failed", err);
+      console.error("storage sign failed", err);
       if (info.kind === "video" && size > LIMITS.videoBytesDb) {
-        return fail("تعذّر الاتصال بالتخزين الآن. أعد المحاولة بعد لحظات.", 502);
+        return fail("تعذّر الاتصال بالتخزين السحابي الآن. أعد المحاولة بعد لحظات.", 502);
       }
     }
   }

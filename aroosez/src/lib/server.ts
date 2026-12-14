@@ -39,17 +39,6 @@ export function cleanMultiline(v: unknown, max: number): string {
     .slice(0, max);
 }
 
-/** Public origin of the site as the browser sees it (works behind proxies and on Vercel). */
-export function requestOrigin(req: Request): string {
-  const origin = req.headers.get("origin");
-  if (origin && /^https?:\/\/[^/]+$/i.test(origin)) return origin;
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  if (!host) return new URL(req.url).origin;
-  const proto =
-    req.headers.get("x-forwarded-proto")?.split(",")[0].trim() ?? (/^(localhost|127\.)/.test(host) ? "http" : "https");
-  return `${proto}://${host}`;
-}
-
 export function clientIp(req: Request): string {
   return (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "local";
 }
@@ -130,7 +119,7 @@ export async function getSchool(): Promise<InitiativeRow> {
 export function toInfo(row: InitiativeRow): InitiativeInfo {
   const assets = row.assets ?? {};
   // a slot holds a public storage URL, or the id of a file kept in the database
-  const url = (v: string | undefined) => (v ? (/^(https?:\/\/|\/)/i.test(v) ? v : `/api/media/${v}`) : null);
+  const url = (v: string | undefined) => (v ? (/^https?:\/\//i.test(v) ? v : `/api/media/${v}`) : null);
   return {
     slug: row.slug,
     ownerName: row.ownerName,

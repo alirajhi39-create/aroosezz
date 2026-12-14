@@ -60,16 +60,6 @@ export type AssetSlot = keyof typeof ASSET_SLOTS;
 /** Stored form: media ids per slot. */
 export type SiteAssets = Partial<Record<AssetSlot, string>> & { bgVolume?: number };
 
-/** Server-only: the Google account connected for Drive storage. */
-export type SiteSecrets = {
-  googleRefreshToken?: string;
-  googleFolderId?: string;
-  googleEmail?: string;
-  oauthState?: string;
-  oauthStateExp?: number;
-  oauthRedirect?: string;
-};
-
 /** Public form: ready-to-use URLs. */
 export type PublicAssets = {
   introAudioUrl: string | null;
@@ -137,10 +127,8 @@ export const LIMITS = {
   card: 160,
   caption: 140,
   imageBytes: 10 * MB,
-  /** videos uploaded straight to Supabase Storage (its default per-file cap) */
+  /** videos uploaded straight to object storage */
   videoBytes: 50 * MB,
-  /** videos uploaded straight to Cloudflare R2 or Google Drive */
-  videoBytesLarge: 100 * MB,
   /** videos kept in the database (fallback when no storage is configured) */
   videoBytesDb: 25 * MB,
 };
@@ -185,11 +173,6 @@ export function entryMediaType(fileName: string, fileType: string): MediaInfo | 
   const extension = fileName.toLowerCase().split(".").pop() ?? "";
   return ENTRY_MEDIA[ENTRY_MEDIA_EXT[extension] ?? ""] ?? null;
 }
-
-/* ---------- Deployment diagnostics (shown when the database is not usable) ---------- */
-
-export type SetupProblemKind = "no-database-url" | "unreachable" | "no-schema" | "unknown";
-export type SetupProblem = { kind: SetupProblemKind; detail: string };
 
 /* ---------- Arabic formatting (deterministic on server and client) ---------- */
 

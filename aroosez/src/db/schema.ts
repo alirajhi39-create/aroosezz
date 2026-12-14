@@ -10,7 +10,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { SiteAssets, SiteSecrets } from "@/lib/shared";
+import type { SiteAssets } from "@/lib/shared";
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType() {
@@ -34,8 +34,6 @@ export const initiatives = pgTable("initiatives", {
   isDemo: boolean("is_demo").notNull().default(false),
   /** Uploaded sounds and backgrounds (media ids) plus the background volume. */
   assets: jsonb("assets").$type<SiteAssets>().notNull().default({}),
-  /** Server-only values (connected Google account). Never sent to browsers. */
-  secrets: jsonb("secrets").$type<SiteSecrets>().notNull().default({}),
   failedLogins: integer("failed_logins").notNull().default(0),
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

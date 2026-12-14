@@ -21,7 +21,7 @@ import {
   entryMediaType,
   type EntryType,
 } from "@/lib/shared";
-import { getStorage } from "@/lib/storage";
+import { deleteObject, headObject, storageKeyFromUrl } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -88,14 +88,12 @@ export async function POST(req: Request, { params }: Ctx) {
     const file = form.get("file");
 
     if (mediaUrl) {
-      // the browser already sent the file straight to storage; verify what is really there
-      const storage = await getStorage().catch(() => null);
-      const head = storage ? await storage.inspect(mediaUrl).catch(() => null) : null;
-      if (!storage || !head || head.folder !== "entries") {
-        return fail("لم يكتمل رفع الملف أو أن رابطه غير صالح. أعد المحاولة.", 422);
-      }
-      const info = entryMediaType("", head.contentType);
-      const limit = wantKind === "video" ? storage.videoLimit : LIMITS.imageBytes;
+      const key = storageKeyFromUrl(mediaUrl);
+      if (!key || !key.startsWith("entries/")) return fail("رابط الملف غير صالح. أعد رفع الملف.", 422);
+      const head = await headObject(key).catch(() => null);
+      if (!head) return fail("لم يكتمل رفع الملف. أعد المحاولة.", 422);
+      const info = entryMediaType(key, head.contentType);
+      const limit = wantKind === "video" ? LIMITS.videoBytes : LIMITS.imageBytes;
       const valid =
         info !== null &&
         info.kind === wantKind &&
@@ -103,7 +101,7 @@ export async function POST(req: Request, { params }: Ctx) {
         head.size <= limit &&
         (type !== "drawing" || info.contentType === "image/png");
       if (!valid || !info) {
-        await storage.remove(mediaUrl).catch(() => undefined);
+        await deleteObject(key).catch(() => undefined);
         return fail("الملف المرفوع لا يطابق نوع المشاركة أو حجمه أكبر من المسموح.", 415);
       }
       stored = { url: mediaUrl, contentType: info.contentType };

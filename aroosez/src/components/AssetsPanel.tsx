@@ -73,7 +73,7 @@ export default function AssetsPanel({ slug, token, initiative, onChange, onExpir
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const request = async <T,>(url: string, init: RequestInit, json = false): Promise<T> => {
+  const send = async (url: string, init: RequestInit, json = false): Promise<InitiativeInfo> => {
     let res: Response;
     try {
       res = await fetch(url, {
@@ -86,18 +86,16 @@ export default function AssetsPanel({ slug, token, initiative, onChange, onExpir
     } catch {
       throw new Error("انقطع الاتصال قبل اكتمال العملية. تحقق من الإنترنت ثم أعد المحاولة.");
     }
-    const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+    const body = (await res.json().catch(() => null)) as
+      | { initiative?: InitiativeInfo; error?: string }
+      | null;
     if (res.status === 401) {
       onExpired();
       throw new Error("انتهت الجلسة. ادخل من جديد ثم أعد المحاولة.");
     }
-    if (!res.ok || !body) throw new Error(body?.error ?? "تعذّر حفظ التغيير. أعد المحاولة بعد لحظات.");
-    return body;
-  };
-
-  const send = async (url: string, init: RequestInit, json = false): Promise<InitiativeInfo> => {
-    const body = await request<{ initiative?: InitiativeInfo }>(url, init, json);
-    if (!body.initiative) throw new Error("تعذّر حفظ التغيير. أعد المحاولة بعد لحظات.");
+    if (!res.ok || !body?.initiative) {
+      throw new Error(body?.error ?? "تعذّر حفظ التغيير. أعد المحاولة بعد لحظات.");
+    }
     return body.initiative;
   };
 
@@ -128,43 +126,10 @@ export default function AssetsPanel({ slug, token, initiative, onChange, onExpir
     setBusy(slot);
     setError(slot);
     try {
-      const endpoint = `/api/m/${slug}/admin/assets`;
-      const prepared = await request<{
-        mode: "storage" | "database";
-        uploadUrl?: string;
-        headers?: Record<string, string>;
-        publicUrl?: string;
-      }>(
-        endpoint,
-        {
-          method: "POST",
-          body: JSON.stringify({ action: "prepare", slot, fileName: file.name, contentType: file.type, size: file.size }),
-        },
-        true,
-      );
-
-      if (prepared.mode === "storage" && prepared.uploadUrl && prepared.publicUrl) {
-        // straight from this browser to storage; the server only records the resulting URL
-        let put: Response;
-        try {
-          put = await fetch(prepared.uploadUrl, { method: "PUT", headers: prepared.headers, body: file });
-        } catch {
-          throw new Error("لم يكتمل رفع الملف إلى التخزين. تحقق من الاتصال ثم أعد المحاولة.");
-        }
-        if (!put.ok) throw new Error("رفض التخزين الملف. أعد المحاولة، وإن تكرّر راجع إعدادات التخزين.");
-        onChange(
-          await send(
-            endpoint,
-            { method: "POST", body: JSON.stringify({ action: "commit", slot, url: prepared.publicUrl }) },
-            true,
-          ),
-        );
-      } else {
-        const form = new FormData();
-        form.set("slot", slot);
-        form.set("file", file);
-        onChange(await send(endpoint, { method: "POST", body: form }));
-      }
+      const form = new FormData();
+      form.set("slot", slot);
+      form.set("file", file);
+      onChange(await send(`/api/m/${slug}/admin/assets`, { method: "POST", body: form }));
     } catch (err) {
       setError(slot, err instanceof Error ? err.message : "تعذّر رفع الملف.");
     } finally {

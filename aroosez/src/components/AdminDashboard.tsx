@@ -4,7 +4,6 @@ import { Check, Copy, ExternalLink, Eye, EyeOff, LogOut, Search, Trash2, Video }
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AssetsPanel from "@/components/AssetsPanel";
-import StoragePanel, { type StorageStatus } from "@/components/StoragePanel";
 import { copyText } from "@/lib/copy";
 import {
   CARD_STYLE_IDS,
@@ -18,6 +17,7 @@ import {
 
 type Props = { slug: string; schoolName: string; needsSetup: boolean };
 type Owner = { ownerName: string; ownerRole: string; city: string };
+type StorageStatus = { provider: "supabase" | "r2" | null; ok: boolean; error?: string };
 type Data = { initiative: InitiativeInfo; entries: PublicEntry[]; storage?: StorageStatus };
 type TypeFilter = "all" | EntryType;
 type StatusFilter = "all" | "visible" | "hidden";
@@ -579,12 +579,39 @@ export default function AdminDashboard({ slug, schoolName, needsSetup }: Props) 
               </p>
             </section>
 
-            <StoragePanel
-              slug={slug}
-              token={token}
-              status={data.storage}
-              onExpired={() => handleError(new SessionExpired("انتهت الجلسة."))}
-            />
+            <section
+              aria-labelledby="storage-title"
+              className={`mt-6 rounded-2xl p-5 ring-1 ${
+                data.storage?.ok
+                  ? "bg-flag/8 ring-flag/25"
+                  : data.storage?.provider
+                    ? "bg-[#fbe4da] ring-clay/30"
+                    : "bg-dune/60 ring-ink/10"
+              }`}
+            >
+              <h2 id="storage-title" className="text-xl font-semibold text-palm">
+                تخزين الصور والمقاطع
+              </h2>
+              {data.storage?.ok ? (
+                <p className="mt-1 leading-relaxed">
+                  التخزين السحابي مفعّل (
+                  {data.storage.provider === "supabase" ? "Supabase Storage" : "Cloudflare R2"}). الملفات تُرفع من
+                  جهاز المشارك مباشرة إليه، ويُحفظ في قاعدة البيانات الرابط فقط مع الاسم والصف والوصف.
+                </p>
+              ) : data.storage?.provider ? (
+                <p className="mt-1 leading-relaxed text-[#7c2d12]">
+                  مفاتيح {data.storage.provider === "supabase" ? "Supabase Storage" : "Cloudflare R2"} مضافة لكن
+                  الاتصال لم ينجح{data.storage.error ? ` (${data.storage.error})` : ""}. إلى أن يُصحَّح الإعداد تُحفظ
+                  الملفات الجديدة في قاعدة البيانات.
+                </p>
+              ) : (
+                <p className="mt-1 leading-relaxed">
+                  التخزين السحابي غير مفعّل بعد. بعد إضافة مفاتيح Supabase Storage أو Cloudflare R2 إلى إعدادات
+                  الموقع تُرفع الملفات مباشرة إليه ويُحفظ الرابط فقط. إلى ذلك الحين تُحفظ الملفات في قاعدة البيانات
+                  (ثنائية لا Base64)، والمقاطع حتى ٢٥ ميجابايت.
+                </p>
+              )}
+            </section>
 
             <AssetsPanel
               slug={slug}
