@@ -186,6 +186,11 @@ export function entryMediaType(fileName: string, fileType: string): MediaInfo | 
   return ENTRY_MEDIA[ENTRY_MEDIA_EXT[extension] ?? ""] ?? null;
 }
 
+/* ---------- Deployment diagnostics (shown when the database is not usable) ---------- */
+
+export type SetupProblemKind = "no-database-url" | "unreachable" | "no-schema" | "unknown";
+export type SetupProblem = { kind: SetupProblemKind; detail: string };
+
 /* ---------- Arabic formatting (deterministic on server and client) ---------- */
 
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
