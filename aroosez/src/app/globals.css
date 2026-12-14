@@ -1,0 +1,305 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-plex), "Segoe UI", Tahoma, sans-serif;
+  --font-display: var(--font-ruqaa), "Traditional Arabic", serif;
+
+  --color-night: #06241b;
+  --color-palm: #0c3b2d;
+  --color-moss: #14523f;
+  --color-flag: #006c35;
+  --color-leaf: #2c9a63;
+  --color-sand: #f5eedc;
+  --color-paper: #fbf7ea;
+  --color-dune: #e7d8b4;
+  --color-brass: #c39a43;
+  --color-bronze: #765713;
+  --color-glow: #f4d88c;
+  --color-ink: #13231d;
+  --color-clay: #a4482a;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-sand);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  line-height: 1.8;
+}
+
+section[id] {
+  scroll-margin-top: 5rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--color-glow);
+  color: var(--color-night);
+}
+
+/* Component classes live in the components layer so Tailwind utilities can override them. */
+@layer components {
+  /* ---------- Sadu weave: the divider motif used across the site ---------- */
+  .sadu {
+    height: 24px;
+    background-color: var(--color-night);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24' viewBox='0 0 48 24'%3E%3Crect width='48' height='24' fill='%2306241b'/%3E%3Cpath d='M0 24L12 4l12 20zM24 24L36 4l12 20z' fill='%23a4482a'/%3E%3Cpath d='M12 12l4 6-4 6-4-6zM36 12l4 6-4 6-4-6z' fill='%23f5eedc'/%3E%3Cpath d='M24 1l4 6-4 6-4-6zM0 1l4 6-4 6-4-6zM48 1l4 6-4 6-4-6z' fill='%23c39a43'/%3E%3C/svg%3E");
+    background-size: 48px 24px;
+    background-repeat: repeat-x;
+  }
+  .sadu-sm {
+    height: 14px;
+    background-size: 28px 14px;
+  }
+
+  /* ---------- Controls ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    min-height: 46px;
+    padding: 0.6rem 1.5rem;
+    border-radius: 999px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: transform 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+  }
+  .btn:active {
+    transform: scale(0.97);
+  }
+  .btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .btn-gold {
+    background: linear-gradient(180deg, #f8e2a2, #dcb559);
+    color: var(--color-night);
+    box-shadow: 0 10px 28px -12px rgba(244, 216, 140, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  .btn-gold:hover:not(:disabled) {
+    filter: brightness(1.06);
+    box-shadow: 0 14px 34px -12px rgba(244, 216, 140, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  .btn-green {
+    background: var(--color-flag);
+    color: #fff;
+  }
+  .btn-green:hover:not(:disabled) {
+    background: #00572b;
+  }
+  .btn-line {
+    border: 1.5px solid currentColor;
+    background: transparent;
+  }
+  .btn-line:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+
+  .field {
+    width: 100%;
+    min-height: 48px;
+    padding: 0.65rem 0.95rem;
+    border-radius: 12px;
+    border: 1.5px solid rgba(19, 35, 29, 0.22);
+    background: #fffdf6;
+    color: var(--color-ink);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .field::placeholder {
+    color: rgba(19, 35, 29, 0.5);
+  }
+  .field:hover {
+    border-color: rgba(19, 35, 29, 0.4);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-flag);
+    box-shadow: 0 0 0 3px rgba(0, 108, 53, 0.18);
+  }
+  .field[aria-invalid="true"] {
+    border-color: var(--color-clay);
+    box-shadow: 0 0 0 3px rgba(164, 72, 42, 0.14);
+  }
+
+  /* ---------- Greeting cards ---------- */
+  .card-face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 210px;
+    padding: 2.4rem 1.6rem;
+    overflow: hidden;
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: 1.55rem;
+    line-height: 1.9;
+    overflow-wrap: anywhere;
+  }
+  .card-face > * {
+    position: relative;
+  }
+  .card-nakheel {
+    background: radial-gradient(120% 95% at 50% 0%, #1f9159 0%, #006c35 46%, #0c3b2d 100%);
+    color: #fdf5dd;
+  }
+  .card-nakheel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-conic-gradient(from 0deg at 50% 118%, rgba(244, 216, 140, 0.16) 0 3.5deg, transparent 3.5deg 11deg);
+  }
+  .card-layl {
+    background:
+      radial-gradient(1.6px 1.6px at 12% 22%, #fff 50%, transparent 52%),
+      radial-gradient(1.2px 1.2px at 28% 64%, #fff 50%, transparent 52%),
+      radial-gradient(1.8px 1.8px at 46% 14%, #f4d88c 50%, transparent 52%),
+      radial-gradient(1.2px 1.2px at 63% 78%, #fff 50%, transparent 52%),
+      radial-gradient(1.5px 1.5px at 78% 30%, #fff 50%, transparent 52%),
+      radial-gradient(1.2px 1.2px at 90% 60%, #f4d88c 50%, transparent 52%),
+      radial-gradient(90% 60% at 50% 115%, rgba(195, 154, 67, 0.4), transparent 70%),
+      #06241b;
+    color: var(--color-glow);
+  }
+  .card-sadu {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    padding-block: 3.2rem;
+  }
+  .card-sadu::before,
+  .card-sadu::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    height: 14px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24' viewBox='0 0 48 24'%3E%3Crect width='48' height='24' fill='%2306241b'/%3E%3Cpath d='M0 24L12 4l12 20zM24 24L36 4l12 20z' fill='%23a4482a'/%3E%3Cpath d='M12 12l4 6-4 6-4-6zM36 12l4 6-4 6-4-6z' fill='%23f5eedc'/%3E%3Cpath d='M24 1l4 6-4 6-4-6zM0 1l4 6-4 6-4-6zM48 1l4 6-4 6-4-6z' fill='%23c39a43'/%3E%3C/svg%3E");
+    background-size: 28px 14px;
+  }
+  .card-sadu::before {
+    top: 0;
+  }
+  .card-sadu::after {
+    bottom: 0;
+    transform: scaleY(-1);
+  }
+  .card-raml {
+    background: linear-gradient(172deg, #f8f0da 0%, #e9d9b2 52%, #d3b471 100%);
+    color: var(--color-palm);
+  }
+  .card-raml::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-radial-gradient(ellipse 150% 62% at 28% 135%, transparent 0 22px, rgba(118, 87, 19, 0.2) 22px 23.5px);
+  }
+}
+
+/* ---------- Motion ---------- */
+@keyframes rise {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  12% { opacity: 1; }
+  100% { transform: translateY(-85vh) scale(1.1); opacity: 0; }
+}
+.spark {
+  position: absolute;
+  bottom: -10px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-glow);
+  box-shadow: 0 0 10px 2px rgba(244, 216, 140, 0.6);
+  animation: rise linear infinite;
+  opacity: 0;
+}
+
+@keyframes line-in {
+  from { opacity: 0; transform: translateY(18px); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.line-in {
+  animation: line-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@keyframes fade-out {
+  to { opacity: 0; visibility: hidden; }
+}
+.intro-leave {
+  animation: fade-out 0.7s ease forwards;
+}
+
+@keyframes cell-pop {
+  0% { fill: #fff; transform: scale(2.6); opacity: 0; }
+  35% { fill: #fff; opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.cell-fresh {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cell-pop 1.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.25s both;
+}
+@keyframes ripple {
+  from { transform: scale(0.3); opacity: 0.95; }
+  to { transform: scale(6); opacity: 0; }
+}
+.cell-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ripple 1.9s ease-out 0.35s 2 both;
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+.cell-lit {
+  animation: twinkle 4.5s ease-in-out infinite;
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.pop-in {
+  animation: pop-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Printing the certificate ---------- */
+@media print {
+  @page { size: A4 landscape; margin: 8mm; }
+  body { background: #fff !important; }
+  body * { visibility: hidden !important; }
+  .print-area, .print-area * { visibility: visible !important; }
+  .print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+  .print-area img { width: 100%; height: 100%; object-fit: contain; }
+}
